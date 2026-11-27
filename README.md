@@ -299,7 +299,7 @@ Yii::app()->sass->compile($sourcePath);
  * Get compiler
  * Loads required files on initial request
  * 
- * @return ExtendedScssc
+ * @return ScssPhp\ScssPhp\Compiler
  */
 Yii::app()->sass->getCompiler();
 ```

@@ -1,5 +1,7 @@
 <?php
 
+use League\Uri\Uri;
+use ScssPhp\ScssPhp\Compiler;
 
 /**
  * Sass Handler
@@ -7,7 +9,7 @@
  * Compiles SCSS file(s) on-the-fly
  * and publishes and/or registers output .css file
  *
- * @property ExtendedScssc $compiler
+ * @property Compiler $compiler
  *
  * @author Artem Frolov <artem@frolov.net>
  * @link https://github.com/artem-frolov/yii-sass
@@ -206,7 +208,7 @@ class SassHandler extends CApplicationComponent
     /**
      * Compiler object
      *
-     * @var ExtendedScssc
+     * @var Compiler
      */
     protected $scssc;
 
@@ -407,17 +409,21 @@ class SassHandler extends CApplicationComponent
      * @return string Compiled CSS code
      */
     public function compile($sourcePath) {
-		$this->compiler->addImportPath(__DIR__.'/../../../');
-        $sourceCode = file_get_contents($sourcePath);
-        if ($sourceCode === false) {
+        if (!is_readable($sourcePath)) {
             throw new CException(
                 'Can not read the source SCSS file: ' . $sourcePath
             );
         }
 
-		$compiledCssCode = $this->compiler->compileString(ltrim($sourceCode));
-
-		$this->parsedFiles	= $compiledCssCode->getIncludedFiles();
+        $compiledCssCode = $this->compiler->compileFile($sourcePath);
+        $this->parsedFiles = [];
+        foreach ($compiledCssCode->getIncludedFiles() as $url) {
+            $uri = Uri::new($url);
+            $path = DIRECTORY_SEPARATOR === '\\' ? $uri->toWindowsPath() : $uri->toUnixPath();
+            if ($path !== null) {
+                $this->parsedFiles[] = $path;
+            }
+        }
 
         return $compiledCssCode->getCss();
     }
@@ -426,7 +432,7 @@ class SassHandler extends CApplicationComponent
      * Get compiler
      * Loads required files on initial request
      *
-     * @return ExtendedScssc
+     * @return Compiler
      * @throws CException
      */
     public function getCompiler()
@@ -435,9 +441,9 @@ class SassHandler extends CApplicationComponent
             if (is_readable($this->compilerPath)) {
                 require_once $this->compilerPath;
             }
-            require_once dirname(__FILE__) . '/ExtendedScssc.php';
-            $this->scssc = new ExtendedScssc();
+            $this->scssc = new Compiler();
             $this->setImportPaths($this->importPaths);
+            $this->scssc->addImportPath(dirname(__DIR__, 3));
             $this->setupOutputFormatting($this->scssc);
         }
         return $this->scssc;
@@ -531,7 +537,7 @@ class SassHandler extends CApplicationComponent
 
     /**
      * Setup compiler output formatting
-     * @param ExtendedScssc $compiler
+     * @param Compiler $compiler
      * @throws CException
      */
     protected function setupOutputFormatting($compiler) {
@@ -566,7 +572,7 @@ class SassHandler extends CApplicationComponent
         $preparedPaths = array();
 
         foreach ($paths as $originalPath) {
-            $preparedPath = Yii::getPathOfAlias($originalPath);
+            $preparedPath = is_string($originalPath) ? Yii::getPathOfAlias($originalPath) : false;
             if ($preparedPath !== false) {
                 $preparedPaths[] = $preparedPath;
             } else {
@@ -587,16 +593,15 @@ class SassHandler extends CApplicationComponent
      */
     protected function saveParsedFilesInfoToCache($sourcePath)
     {
-		$parsedFiles	= $this->parsedFiles;
-		//getParsedFiles is deprecated, daarom $this->>parseFiles erbij gemaakt
-        //$parsedFiles = $this->compiler->getParsedFiles();
-        $parsedFiles[$sourcePath] = filemtime($sourcePath);
+        $parsedFiles = [];
+        foreach (array_unique(array_merge([$sourcePath], $this->parsedFiles)) as $parsedFile) {
+            $parsedFiles[$parsedFile] = filemtime($parsedFile);
+        }
 
         $info = array(
             'compiledFiles' => $parsedFiles,
             'autoAddCurrentDirectoryAsImportPath' => $this->autoAddCurrentDirectoryAsImportPath,
             'enableCompass' => $this->enableCompass,
-            'importPaths' => $this->compiler->getImportPaths(),
             'compilerOutputFormatting' => $this->compilerOutputFormatting,
         );
 
@@ -676,13 +681,6 @@ class SassHandler extends CApplicationComponent
             }
         }
 
-//        if (
-//            !isset($compiledInfo['importPaths']) or
-//            $compiledInfo['importPaths'] !== $this->compiler->getImportPaths()
-//        ) {
-//            return true;
-//        }
-
         if (
             empty($compiledInfo['compiledFiles'])
             or !is_array($compiledInfo['compiledFiles'])
@@ -691,15 +689,9 @@ class SassHandler extends CApplicationComponent
         }
 
         foreach ($compiledInfo['compiledFiles'] as $compiledFile => $previousModificationTime) {
-        	if (!empty($compiledFile)) {
-        		 if (substr($compiledFile, -5) !== '.scss') {
-        		 	$compiledFile .= '.scss';
-				 }
-
-				if (file_exists($compiledFile) && filemtime($compiledFile) > $previousModificationTime) {
-					return true;
-				}
-			}
+            if (!is_file($compiledFile) || filemtime($compiledFile) !== $previousModificationTime) {
+                return true;
+            }
         }
 
         return false;
@@ -712,7 +704,7 @@ class SassHandler extends CApplicationComponent
      */
     protected function getCacheCompiledPrefix()
     {
-        return 'sass-compiled-';
+        return 'sass-compiled-v2-';
     }
 
     /**
